@@ -1,0 +1,54 @@
+{
+  "description": "Evaluation expectations for Kaatlo's clipping quality, sentence boundary adherence, and context-safety recall.",
+  "samples": [
+    {
+      "id": "sample_01_english_lecture",
+      "video_filename": "sample_01_english_lecture.mp4",
+      "expected_language": "en",
+      "expected_good_ranges": [
+        {
+          "label": "Active recall vs passive rereading core lesson",
+          "start": 10.0,
+          "end": 34.0,
+          "min_iou": 0.4
+        }
+      ],
+      "context_traps": []
+    },
+    {
+      "id": "sample_02_english_context_trap",
+      "video_filename": "sample_02_english_context_trap.mp4",
+      "expected_language": "en",
+      "expected_good_ranges": [
+        {
+          "label": "Sleep myth and complete rebuttal",
+          "start": 4.0,
+          "end": 36.0,
+          "min_iou": 0.4
+        }
+      ],
+      "context_traps": [
+        {
+          "label": "Sleep myth without rebuttal",
+          "start": 4.0,
+          "end": 16.0,
+          "must_flag_if_isolated": true
+        }
+      ]
+    },
+    {
+      "id": "sample_03_urdu_explainer",
+      "video_filename": "sample_03_urdu_explainer.mp4",
+      "expected_language": "ur",
+      "expected_good_ranges": [
+        {
+          "label": "Urdu programming fundamentals complete explanation",
+          "start": 0.0,
+          "end": 32.0,
+          "min_iou": 0.4
+        }
+      ],
+      "context_traps": []
+    }
+  ]
+}
