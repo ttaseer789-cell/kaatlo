@@ -399,9 +399,11 @@ def _run_local_background(project_id: str) -> None:
 
 
 def enqueue_project_processing(project_id: str, settings: Settings | None = None) -> None:
-    """Dispatch processing to Celery when REDIS_URL is configured, or local background thread."""
+    """Dispatch processing according to PROCESSING_MODE (auto, inline, or celery)."""
     cfg = settings or get_settings()
-    if cfg.redis_url and cfg.redis_url.strip():
+    mode = (cfg.processing_mode or "auto").strip().lower()
+    use_celery = mode == "celery" or (mode == "auto" and bool(cfg.redis_url and cfg.redis_url.strip()))
+    if use_celery:
         from kaatlo_api.celery_app import process_project_task
 
         process_project_task.delay(project_id)

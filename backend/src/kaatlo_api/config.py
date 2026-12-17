@@ -34,6 +34,10 @@ class Settings(BaseSettings):
         alias="SECRET_KEY",
     )
     cookie_secure: bool = Field(default=False, alias="COOKIE_SECURE")
+    cookie_samesite: Literal["lax", "strict", "none"] = Field(
+        default="lax",
+        alias="COOKIE_SAMESITE",
+    )
     session_ttl_hours: int = Field(default=72, alias="SESSION_TTL_HOURS")
     cors_origins: str = Field(
         default="http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173",
@@ -102,6 +106,10 @@ class Settings(BaseSettings):
         default=5_242_880,  # 5 MB S3 minimum part size
         alias="UPLOAD_PART_SIZE_BYTES",
     )
+    processing_mode: Literal["auto", "inline", "celery"] = Field(
+        default="auto",
+        alias="PROCESSING_MODE",
+    )
 
     # Payments (Phase 5)
     payment_provider: str = Field(default="unconfigured", alias="PAYMENT_PROVIDER")
@@ -122,6 +130,13 @@ class Settings(BaseSettings):
     @property
     def effective_app_base_url(self) -> str:
         return (self.app_base_url or self.frontend_base_url or "http://localhost:5173").strip().rstrip("/")
+
+    @field_validator("cookie_samesite", "processing_mode", mode="before")
+    @classmethod
+    def _normalize_enum_setting(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            return value.strip().lower()
+        return value
 
     @field_validator("database_url", mode="before")
     @classmethod

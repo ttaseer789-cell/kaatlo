@@ -14,6 +14,8 @@ export class ApiError extends Error {
   }
 }
 
+let inMemoryCsrfToken: string | null = null;
+
 export function getCsrfTokenFromCookie(): string | null {
   const match = document.cookie
     .split("; ")
@@ -32,8 +34,8 @@ export async function apiFetch<T>(
     headers.set("Content-Type", "application/json");
   }
 
-  if (["POST", "PUT", "PATCH", "DELETE"].includes(method)) {
-    const csrf = getCsrfTokenFromCookie();
+  if (["POST", "PUT", "PATCH", "DELETE"].includes(method) && !headers.has("X-CSRF-Token")) {
+    const csrf = getCsrfTokenFromCookie() || inMemoryCsrfToken;
     if (csrf) {
       headers.set("X-CSRF-Token", csrf);
     }
@@ -44,6 +46,13 @@ export async function apiFetch<T>(
     credentials: "include",
     headers,
   });
+
+  const responseCsrf = res.headers?.get?.("X-CSRF-Token");
+  if (responseCsrf) {
+    inMemoryCsrfToken = responseCsrf;
+  } else if (res.status === 401 || (path.startsWith("/api/auth/logout") && res.ok)) {
+    inMemoryCsrfToken = null;
+  }
 
   if (!res.ok) {
     let message = `Request failed (${res.status})`;

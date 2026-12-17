@@ -67,25 +67,37 @@ def _set_session_cookies(
         value=raw_session_token,
         httponly=True,
         secure=settings.cookie_secure,
-        samesite="lax",
+        samesite=settings.cookie_samesite,
         max_age=max_age,
         path="/",
     )
-    # Readable by JS so frontend echoes it in X-CSRF-Token header
+    # Readable by JS on same-origin; cross-origin frontends read the exposed X-CSRF-Token header
     response.set_cookie(
         key=CSRF_COOKIE_NAME,
         value=csrf_token,
         httponly=False,
         secure=settings.cookie_secure,
-        samesite="lax",
+        samesite=settings.cookie_samesite,
         max_age=max_age,
         path="/",
     )
+    response.headers["X-CSRF-Token"] = csrf_token
 
 
-def _clear_session_cookies(response: Response) -> None:
-    response.delete_cookie(SESSION_COOKIE_NAME, path="/")
-    response.delete_cookie(CSRF_COOKIE_NAME, path="/")
+def _clear_session_cookies(response: Response, settings: Settings | None = None) -> None:
+    cfg = settings or get_settings()
+    response.delete_cookie(
+        SESSION_COOKIE_NAME,
+        path="/",
+        secure=cfg.cookie_secure,
+        samesite=cfg.cookie_samesite,
+    )
+    response.delete_cookie(
+        CSRF_COOKIE_NAME,
+        path="/",
+        secure=cfg.cookie_secure,
+        samesite=cfg.cookie_samesite,
+    )
 
 
 def _issue_email_token(
@@ -299,16 +311,21 @@ def logout(
     auth: AuthContext = Depends(get_auth_context),
     _csrf_user: User = Depends(verify_csrf),
     db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
 ) -> MessageResponse:
     auth.session.revoked_at = datetime.now(timezone.utc)
     db.commit()
-    _clear_session_cookies(response)
+    _clear_session_cookies(response, settings)
     return MessageResponse(message="Signed out.")
 
 
 @router.get("/me", response_model=UserResponse)
-def get_me(user: User = Depends(get_current_user)) -> UserResponse:
-    return UserResponse.model_validate(user)
+def get_me(
+    response: Response,
+    auth: AuthContext = Depends(get_auth_context),
+) -> UserResponse:
+    response.headers["X-CSRF-Token"] = auth.session.csrf_token
+    return UserResponse.model_validate(auth.user)
 
 
 @router.patch("/me", response_model=UserResponse)
@@ -463,5 +480,5 @@ def delete_account(
 
     db.delete(user)
     db.commit()
-    _clear_session_cookies(response)
+    _clear_session_cookies(response, settings)
     return MessageResponse(message="Your account and all uploaded files have been permanently deleted.")

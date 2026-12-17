@@ -1,87 +1,103 @@
 # Kaatlo Production Deployment Guide
 
-This guide covers deploying **Kaatlo** for **$0/month (no credit card required)** on **Hugging Face Spaces (Docker, 16 GB RAM)** + **Neon Free PostgreSQL**, as well as self-hosted/AWS setups.
+This guide covers deploying **Kaatlo** for **$0/month (no credit card required)** using a split architecture:
+- **Frontend (SPA)**: Vercel Free (`frontend/`)
+- **Backend (API + inline FFmpeg/Whisper)**: Pangea Free Sandbox (**primary**, `1 GiB` RAM / `0.5 vCPU`) or Render Free Web Service (**fallback**, `512 MB` RAM / `0.1 CPU`)
+- **Database**: Neon Free PostgreSQL
+- **Redis (Rate Limiting)**: Upstash Free Redis
+- **Object Storage**: Supabase Storage Free (S3-compatible)
+
+> **Why not Hugging Face Docker Spaces?** Free HF accounts now gate `cpu-basic` Docker Spaces behind a paid plan. The split architecture below stays strictly **$0/month with no card**.
 
 ---
 
-## 0. Free $0/Month Cloud Quickstart (Hugging Face Spaces + Neon Postgres)
+## 0. Free $0/Month Zero-Card Split Architecture
 
-Kaatlo runs `faster-whisper` + `FFmpeg` + `OpenCV`, which uses ~1.5–2 GB RAM while transcribing — too heavy for 512 MB free tiers (like Render Free), but fits easily inside Hugging Face Spaces' **Free CPU Basic** tier (**16 GB RAM, 2 vCPU, 50 GB ephemeral disk, free HTTPS**). The bundled [`Dockerfile`](./Dockerfile) builds the React/Vite SPA and serves both the UI and FastAPI `/api/*` on the same origin (`https://<your-user>-<space-name>.hf.space`, port `7860`).
-
-### Step 1: Create a Free PostgreSQL Database (Neon)
+### Step 1: Database — Neon Free PostgreSQL (No Card)
 1. Sign up free at https://neon.tech (no credit card).
 2. Create a project (e.g. `kaatlo-prod`) and copy the **Connection string** (`postgresql://...`).
    *(Kaatlo automatically normalizes `postgres://` and `postgresql://` to `postgresql+psycopg://` on startup and during `alembic upgrade head`.)*
 
-### Step 2: Create a Free Hugging Face Docker Space
-1. Sign in at https://huggingface.co/spaces and click **New Space**.
-2. Choose:
-   - **Space name**: e.g. `kaatlo` (gives `https://<hf-username>-kaatlo.hf.space`)
-   - **SDK**: **Docker** → **Blank**
-   - **Hardware**: **CPU basic · 2 vCPU · 16 GB · FREE**
-   - **Visibility**: **Public** (or **Private** if only for you — both are $0/month)
-3. Note your Space URL: `https://<hf-username>-<space-name>.hf.space`
+### Step 2: Rate-Limit Redis — Upstash Free Redis (No Card)
+1. Sign up free at https://upstash.com (no credit card) and create a Redis database.
+2. Copy the **TLS Redis URL** (`rediss://default:<password>@<endpoint>.upstash.io:6379`).
+3. Keep `PROCESSING_MODE=inline` on the backend so `REDIS_URL` powers distributed auth rate limiting without needing a separate paid Celery worker.
 
-### Step 3: Add Space Secrets & Variables (`Settings → Variables and secrets`)
-Never push `.env` files to git! Set these inside your Hugging Face Space **Settings**:
+### Step 3: Object Storage — Supabase Storage Free S3 (No Card)
+*(Alternative: Cloudflare R2 gives 10 GB free with 0 egress fees, but requires a credit card on file.)*
+1. Sign up free at https://supabase.com (no credit card) and create a project.
+2. Go to **Storage** → create a **private** bucket named `kaatlo-media`.
+3. Go to **Project Settings → Storage → S3 Access Keys** → create an access key pair.
+4. Set these backend variables:
+   - `STORAGE_BACKEND=s3`
+   - `S3_ENDPOINT_URL=https://<project-ref>.storage.supabase.co/storage/v1/s3`
+   - `S3_PUBLIC_ENDPOINT_URL=https://<project-ref>.storage.supabase.co/storage/v1/s3`
+   - `S3_BUCKET=kaatlo-media`
+   - `S3_REGION=us-east-1`
+   - `S3_ACCESS_KEY=<access_key_id>`
+   - `S3_SECRET_KEY=<secret_access_key>`
+   *(Kaatlo configures boto3 with `addressing_style="path"` and `signature_version="s3v4"` for Supabase S3 compatibility.)*
 
-**Repository Secrets** (sensitive):
-| Secret Name | Value |
-| --- | --- |
-| `SECRET_KEY` | Generate with `python -c "import secrets; print(secrets.token_hex(32))"` |
-| `DATABASE_URL` | Your Neon `postgresql://...` connection string |
-| `TURNSTILE_SECRET_KEY` | Your Cloudflare Turnstile secret key |
-| `BREVO_API_KEY` | Your Brevo HTTP API key |
-| `OPENAI_COMPAT_API_KEY` | Your Gemini / LLM API key |
+### Step 4: Backend — Choose Pangea Free Sandbox (Recommended) or Render Free
 
-**Repository Variables** (non-secret):
-| Variable Name | Value |
+| Platform | Free RAM / CPU | Card Required? | Sleep / Limits | FFmpeg + `faster-whisper` (`tiny` `int8`) |
+| --- | --- | --- | --- | --- |
+| **Pangea Free Sandbox** (Primary) | **1 GiB RAM / 0.5 vCPU** | No (requires 30+ day GitHub account) | Scales to zero after 15m idle; **5 vCPU-h/mo** (incl. builds) & **36 GiB-h/mo** RAM, 1 GiB `/data`, 5 GiB egress | Runs short demo clips (≤ 60–90s) reliably with `WHISPER_MODEL=tiny` |
+| **Render Free Web Service** (Fallback) | **512 MB RAM / 0.1 CPU** | No | Spins down after 15m idle (~30–60s cold start), 750 free instance hrs/mo | Health/auth/UI work; **FFmpeg + Whisper may OOM** on >15–30s or complex videos |
+
+1. **Pangea Free Sandbox** (`https://pangea.host`):
+   - Connect your GitHub repo using the root [`Dockerfile`](./Dockerfile) (exposes `PORT=8000`).
+   - Add all backend env vars below. Note your backend URL: `https://<your-service>.pangea.host`.
+2. **Render Free Fallback** (`https://render.com`):
+   - Import the repo as a **Blueprint** using [`render.yaml`](./render.yaml) (or Web Service → Docker, `PORT=8000`).
+   - Note your backend URL: `https://<your-service>.onrender.com`.
+
+**Backend Environment Variables:**
+| Variable | Value |
 | --- | --- |
 | `APP_ENV` | `production` |
+| `PORT` | `8000` (or platform-injected `$PORT`) |
 | `COOKIE_SECURE` | `true` |
-| `FRONTEND_BASE_URL` | `https://<hf-username>-<space-name>.hf.space` |
-| `APP_BASE_URL` | `https://<hf-username>-<space-name>.hf.space` |
-| `CORS_ORIGINS` | `https://<hf-username>-<space-name>.hf.space` |
-| `VITE_TURNSTILE_SITE_KEY` | Your Cloudflare Turnstile site key *(injected at runtime — no rebuild needed)* |
-| `VITE_SUPPORT_EMAIL` | `support@kaatlo.com` |
-| `BREVO_SENDER_EMAIL` | Your verified Brevo sender email |
-| `SUPPORT_INBOX_EMAIL` | Your real inbox receiving Contact Support / Copyright messages |
+| `COOKIE_SAMESITE` | `none` *(required because Vercel frontend & backend are cross-origin)* |
+| `PROCESSING_MODE` | `inline` |
+| `WHISPER_MODEL` | `tiny` |
+| `WHISPER_DEVICE` | `cpu` |
+| `WHISPER_COMPUTE_TYPE` | `int8` |
+| `SECRET_KEY` | Generate with `python -c "import secrets; print(secrets.token_hex(32))"` |
+| `DATABASE_URL` | Neon `postgresql://...` URL |
+| `REDIS_URL` | Upstash `rediss://...` URL |
+| `FRONTEND_BASE_URL` | `https://<your-vercel-app>.vercel.app` |
+| `APP_BASE_URL` | `https://<your-vercel-app>.vercel.app` |
+| `PUBLIC_API_BASE_URL` | `https://<your-backend-domain>` |
+| `CORS_ORIGINS` | `https://<your-vercel-app>.vercel.app` *(exact origin, no trailing slash)* |
+| `STORAGE_BACKEND` | `s3` |
+| `S3_ENDPOINT_URL` / `S3_PUBLIC_ENDPOINT_URL` / `S3_BUCKET` / `S3_REGION` / `S3_ACCESS_KEY` / `S3_SECRET_KEY` | From Step 3 |
+| `TURNSTILE_SECRET_KEY` | Cloudflare Turnstile secret key |
+| `BREVO_API_KEY` / `BREVO_SENDER_EMAIL` / `SUPPORT_INBOX_EMAIL` | Brevo key, verified sender, support inbox |
 | `LLM_PROVIDER` | `openai_compatible` |
 | `OPENAI_COMPAT_BASE_URL` | `https://generativelanguage.googleapis.com/v1beta/openai` |
-| `OPENAI_COMPAT_MODEL` | `gemini-3.1-flash-lite` |
-| `OPENAI_COMPAT_FALLBACK_MODELS` | `gemini-3-flash-preview,gemini-flash-lite-latest` |
+| `OPENAI_COMPAT_API_KEY` | Your Gemini / LLM API key |
+| `OPENAI_COMPAT_MODEL` | `gemini-2.5-flash` |
+| `OPENAI_COMPAT_FALLBACK_MODELS` | `gemini-2.5-flash-lite,gemini-2.0-flash` |
 
-### Step 4: Allow Your Space Domain in Cloudflare Turnstile
-In the Cloudflare Dashboard → **Turnstile** → select your widget → **Hostnames** → add `<hf-username>-<space-name>.hf.space`.
+### Step 5: Frontend — Vercel Free (`frontend/`)
+1. Import the repo at https://vercel.com (free Hobby plan, no card).
+2. Set **Root Directory** to `frontend` (uses [`frontend/vercel.json`](./frontend/vercel.json) for SPA client-side routes like `/verify-email` and `/dashboard/*`).
+3. Set **Environment Variables** in Vercel:
+   - `VITE_API_BASE_URL` = `https://<your-backend-domain>` *(no trailing slash)*
+   - `VITE_TURNSTILE_SITE_KEY` = Your Cloudflare Turnstile site key
+   - `VITE_SUPPORT_EMAIL` = `support@kaatlo.com`
+4. Deploy and copy your Vercel URL (`https://<your-vercel-app>.vercel.app`), then set `CORS_ORIGINS`, `FRONTEND_BASE_URL`, and `APP_BASE_URL` on the backend to match it.
 
-### Step 5: Push Code to Your Space (HF Access Token)
-In Hugging Face → **Settings → Access Tokens**, create a token with **Write** permission, then push from the project root:
+### Step 6: Cloudflare Turnstile Hostname
+In Cloudflare Dashboard → **Turnstile** → your widget → **Hostnames**, add `<your-vercel-app>.vercel.app` (and remove/keep `localhost` as needed).
 
-```powershell
-git init
-git add .
-git status   # Confirm NO .env, *.db, local_storage/, or secrets appear!
-git commit -m "Deploy Kaatlo to Hugging Face Spaces"
-git remote add space https://<hf-username>:<HF_WRITE_TOKEN>@huggingface.co/spaces/<hf-username>/<space-name>
-git push -u space main
-```
-
-When you create a Space on Hugging Face, make sure the Space's `README.md` top YAML header includes:
-```yaml
----
-title: Kaatlo
-emoji: 🎬
-colorFrom: slate
-colorTo: teal
-sdk: docker
-app_port: 7860
----
-```
-*(If cloning/pulling the new empty Space repo first, keep that YAML header at the top of `README.md`.)*
-
-Wait ~3–5 minutes for the Docker build in the Space's **Logs** tab. Once status shows **Running**:
-1. Open `https://<hf-username>-<space-name>.hf.space/api/health` → `{"status":"ok","service":"kaatlo-api","storage_backend":"local"}`.
-2. Sign up → receive real Brevo verification email → click verify link → upload a short MP4/MOV → export 9:16 video!
+### Honest Free-Tier Limitations
+- **Cold starts / sleep**: Both Pangea Free Sandbox and Render Free sleep after ~15 minutes of inactivity; the first request triggers a 20–60s wake-up.
+- **No concurrent worker process**: `PROCESSING_MODE=inline` runs short jobs inside the web container; sleeping/restarting mid-job interrupts processing.
+- **Pangea Free monthly CPU budget**: `5 vCPU-h/month` includes Docker image builds (~1–2 builds + a handful of short test clips per month).
+- **Render Free 512 MB RAM**: Suitable for auth, billing, UI, and tiny metadata tests, but `faster-whisper` + `FFmpeg` + `OpenCV` can OOM on long/HD videos.
+- **Supabase Free Storage**: `50 MB` max single object size (`1 GB` total storage, `5 GB/mo` egress) and auto-pauses after `7 days` of inactivity.
 
 ---
 

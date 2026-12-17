@@ -1,12 +1,3 @@
----
-title: Kaatlo
-emoji: 🎬
-colorFrom: slate
-colorTo: teal
-sdk: docker
-app_port: 7860
----
-
 # Kaatlo — Impact-First AI Video Clipping SaaS
 
 **Tagline:** Long videos in, ready-to-post Shorts out.  
